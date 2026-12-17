@@ -54,6 +54,8 @@ public class MainActivity extends Activity {
             {"com.ionitech.airscreen", "AirScreen"},
             {"com.android.tv.settings", "Definições"},
     };
+    static final String FONTES_PKG = "com.hisilicon.tvsetting";
+    static final String FONTES_ATIV = "com.hisilicon.tvsetting.main.QuickSourceActivity";
     static final String INICIO_ORIGINAL_PKG = "com.zeasn.launcher";
     static final String INICIO_ORIGINAL_ATIV = "com.zeasn.launcher.ui.MainActivity";
     static final long INTERVALO = 9000;
@@ -178,6 +180,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    void abrirFontes() {
+        Intent i = new Intent(Intent.ACTION_MAIN);
+        i.setComponent(new ComponentName(FONTES_PKG, FONTES_ATIV));
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        abrir(i);
+    }
+
     Drawable iconeGrelha() {
         int s = p(64);
         Bitmap bm = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
@@ -227,6 +236,14 @@ public class MainActivity extends Activity {
         barra.setPadding(p(48), p(20), p(48), p(20));
         barra.setClipChildren(false);
         barra.setClipToPadding(false);
+        Drawable icFontes = icone("com.hisilicon.tvui");
+        if (icFontes != null) {
+            adicionar("Entradas", icFontes, new Runnable() {
+                public void run() {
+                    abrirFontes();
+                }
+            });
+        }
         for (final String[] a : ATALHOS) {
             Drawable ic = icone(a[0]);
             final Intent in = intentDe(a[0]);
@@ -417,6 +434,13 @@ public class MainActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         int c = e.getKeyCode();
         boolean baixo = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (c == KeyEvent.KEYCODE_TV_INPUT) {
+            if (baixo && e.getRepeatCount() == 0) {
+                if (grelhaVisivel) fecharGrelha();
+                abrirFontes();
+            }
+            return true;
+        }
         if (grelhaVisivel) {
             if (c == KeyEvent.KEYCODE_BACK) {
                 if (baixo) fecharGrelha();
