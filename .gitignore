@@ -12,3 +12,4 @@ launcher/build/
 launcher/fotos/
 launcher/*.apk
 launcher/*.keystore
+launcher/*.idsig
