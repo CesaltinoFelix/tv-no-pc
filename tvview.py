@@ -1011,7 +1011,7 @@ def viewer(tv):
     dark_btn.pack(side="left", padx=(0, 6))
     mkbtn(g_acc, "Repouso", standby).pack(side="left")
 
-    def abrir_entradas():
+    def abrir_entradas(_e=None):
         def work():
             try:
                 r = adb("shell", "am start -n com.hisilicon.tvsetting/.main.QuickSourceActivity", timeout=8)
@@ -1320,6 +1320,8 @@ def viewer(tv):
     root.bind("<S>", save)
     root.bind("<F11>", toggle_full)
     root.bind("<c>", toggle_bar)
+    root.bind("<e>", abrir_entradas)
+    root.bind("<E>", abrir_entradas)
     root.bind("<C>", toggle_bar)
     root.bind("<f>", toggle_full)
     root.bind("<F>", toggle_full)
