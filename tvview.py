@@ -20,8 +20,11 @@ from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from tkinter import messagebox, simpledialog, ttk
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageTk
+
+from gravar import Gravador
 
 def find_adb():
     for c in (os.environ.get("ADB"), shutil.which("adb"), r"C:\scrcpy\adb.exe",
@@ -35,6 +38,8 @@ ADB = find_adb()
 BASE = os.path.dirname(os.path.abspath(__file__))
 CONF = os.path.join(BASE, "tvs.json")
 PRINTS = os.path.join(BASE, "prints")
+GRAVACOES = os.path.join(BASE, "gravacoes")
+REC_FPS = 10
 FILES = (("cap.jar", "/data/local/tmp/cap.jar"), ("libfast.so", "/data/local/tmp/libfast.so"))
 W, H, Q, FPS = 1280, 720, 75, 15
 TV_W, TV_H = 1280, 720
@@ -447,6 +452,7 @@ def viewer(tv):
     lat = collections.deque(maxlen=60)
     pace = {"ms": PACE_MS}
     holder = {"player": None}
+    rec = {"g": None, "msg": "", "msg_ate": 0.0}
 
     def adb(*args, timeout=8):
         return run([ADB, "-s", T["serial"], *args], timeout=timeout)
@@ -611,6 +617,9 @@ def viewer(tv):
                 epoch, ms, arr, data = raw.get(timeout=0.5)
             except queue.Empty:
                 continue
+            g = rec["g"]
+            if g is not None and epoch == V["epoch"]:
+                g.quadro(data)
             try:
                 img = Image.open(io.BytesIO(data))
                 img.load()
@@ -663,6 +672,9 @@ def viewer(tv):
                         break
                     A["last"] = time.time()
                     player.feed(d)
+                    g = rec["g"]
+                    if g is not None:
+                        g.audio(d)
             except Exception:
                 pass
             try:
@@ -807,8 +819,27 @@ def viewer(tv):
             S["dark"] = False
 
     mkbtn(row2, "Repouso", standby).pack(side="right")
+    rec_btn = mkbtn(row2, "Gravar", lambda: toggle_rec())
+    rec_btn.pack(side="right", padx=(0, 6))
     dark_btn = mkbtn(row2, "Apagar ecrã", toggle_dark)
     dark_btn.pack(side="right", padx=(0, 6))
+
+    def rec_terminou(ficheiros, convertido):
+        rec["msg"] = "gravação guardada em gravacoes" + ("" if convertido else " (AVI)")
+        rec["msg_ate"] = time.time() + 8
+
+    def toggle_rec(_e=None):
+        g = rec["g"]
+        if g is None:
+            if not V["ok"]:
+                return
+            nome = tv["nome"] + time.strftime("-%Y%m%d-%H%M%S")
+            rec["g"] = Gravador(GRAVACOES, nome, W, H, REC_FPS, AUDIO_RATE, BASE, ao_terminar=rec_terminou)
+        else:
+            rec["g"] = None
+            g.parar()
+            rec["msg"] = "a guardar a gravação"
+            rec["msg_ate"] = time.time() + 30
 
     def toggle_pc_mute():
         S["pc_mute"] = not S["pc_mute"]
@@ -884,7 +915,7 @@ def viewer(tv):
         S["vw"], S["vh"] = ev.width, ev.height
 
     st = {"count": 0, "t0": time.time(), "fps": 0.0, "photo": None, "img": None, "geom": None, "shown_ms": -1,
-          "shown_epoch": -1, "dark_label": None}
+          "shown_epoch": -1, "dark_label": None, "rec_label": None}
 
     def pick_frame():
         now = time.time() * 1000
@@ -928,7 +959,12 @@ def viewer(tv):
                 if os.environ.get("TVDEBUG"):
                     dbg = f"   [chegam {V['rx'] / dt:.1f}, folga {pace['ms']} ms]"
                 V["rx"] = 0
-                root.title(f"{tv['nome']}   {st['fps']:.1f} imagens/s   {sound}{hint}{dbg}")
+                extra = ""
+                if rec["g"] is not None:
+                    extra = "   a gravar"
+                elif rec["msg"] and time.time() < rec["msg_ate"]:
+                    extra = "   " + rec["msg"]
+                root.title(f"{tv['nome']}   {st['fps']:.1f} imagens/s   {sound}{extra}{hint}{dbg}")
                 status.place_forget()
             else:
                 root.title(f"{tv['nome']}   {V['msg']}")
@@ -938,6 +974,11 @@ def viewer(tv):
             if tv_scale.get() != S["vol"]:
                 tv_scale.set(S["vol"])
             tv_value.configure(text=str(S["vol"]))
+        g = rec["g"]
+        rec_want = f"Parar {g.segundos() // 60:02d}:{g.segundos() % 60:02d}" if g else "Gravar"
+        if st["rec_label"] != rec_want:
+            rec_btn.configure(text=rec_want, fg=ACC if g else FG)
+            st["rec_label"] = rec_want
         want = "Acender ecrã" if S["dark"] else "Apagar ecrã"
         if st["dark_label"] != want:
             dark_btn.configure(text=want, fg=ACC if S["dark"] else FG)
@@ -978,6 +1019,11 @@ def viewer(tv):
 
     def close(_e=None):
         V["stop"] = True
+        g = rec["g"]
+        if g is not None:
+            rec["g"] = None
+            g.parar(converter=False)
+            g.fechado.wait(6)
         for p in (V["proc"], A["proc"]):
             if p:
                 try:
@@ -1017,6 +1063,8 @@ def viewer(tv):
     root.bind("<minus>", lambda e: step_volume(-5))
     root.bind("<Next>", lambda e: step_volume(-5))
     root.bind("<m>", lambda e: press("mute"))
+    root.bind("<r>", toggle_rec)
+    root.bind("<R>", toggle_rec)
     root.bind("<s>", save)
     root.bind("<S>", save)
     root.bind("<F11>", toggle_full)
