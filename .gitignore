@@ -1,0 +1,14 @@
+tvs.json
+prints/
+gravacoes/
+tools/
+fotos/
+__pycache__/
+*.pyc
+*.tmp
+cap.jar
+libfast.so
+launcher/build/
+launcher/fotos/
+launcher/*.apk
+launcher/*.keystore
