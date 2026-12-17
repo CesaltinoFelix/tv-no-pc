@@ -10,7 +10,9 @@ Feito e testado com uma TV Android 14 genérica com chip Hisilicon Hi3751. Outra
 - Toca no PC o som que entra pelo HDMI da TV.
 - Botões e teclado para volume, setas, OK, início, voltar, menu, entrada, canal e repouso. Clicar no vídeo toca nesse ponto da TV.
 - Ecrã inteiro (F11 ou F). "Apagar ecrã" apaga só a luz da TV e mantém-na acordada.
+- Grava o ecrã e o som num ficheiro (botão Gravar ou tecla R), em `gravacoes`. Se o `ffmpeg` estiver no PATH ou em `tools\ffmpeg\bin`, converte para MP4 no fim; senão fica em AVI, que o Windows já abre.
 - Procura a TV pelo endereço físico (MAC) se o IP mudar. Suporta várias TVs, uma janela por TV.
+- Procura também telemóveis e tablets (cabo USB, depuração sem fios com emparelhamento, ou `adb tcpip 5555`). Esses abrem no `scrcpy`, que já faz o melhor trabalho em telemóveis.
 
 ## Como usar
 
@@ -19,6 +21,14 @@ Feito e testado com uma TV Android 14 genérica com chip Hisilicon Hi3751. Outra
 3. Corre `abrir-tv.bat`. Na primeira vez abre a lista e procura as TVs na rede. Aceita o pedido de depuração no ecrã da TV.
 
 `lista-de-tvs.bat` abre a lista de TVs. As TVs ficam guardadas em `tvs.json` (ver `tvs.example.json`).
+
+## Ecrã inicial para a TV
+
+Na pasta `launcher` há uma app de ecrã inicial para TV: fotos em apresentação, relógio e atalhos (TV e HDMI, YouTube, Spotify e outros) que aparecem ao carregar numa tecla do comando.
+
+1. `launcher\construir.ps1 -Instalar` compila e instala a app.
+2. `python launcher\fotos.py "pasta das fotos" --serial 192.168.0.10:5555` prepara as fotos em 1280x720 e envia-as para a TV.
+3. `adb shell cmd package set-home-activity casa.inicio.tv/.MainActivity` define-a como início. Para voltar ao original basta usar o atalho "Início original" ou repor o início de fábrica com o mesmo comando e o nome da app antiga.
 
 ## Compilar a parte que corre na TV
 
