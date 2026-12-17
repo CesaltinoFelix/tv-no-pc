@@ -161,23 +161,91 @@ def locate(tv, deep=True):
     return None
 
 
-def probe_tv(ip):
-    serial = f"{ip}:5555"
+PROBE = ("echo MODEL=$(getprop ro.product.model); [ -d /proc/msp ] && echo MSP=1; "
+         "cat /sys/class/net/wlan0/address /sys/class/net/eth0/address 2>/dev/null")
+
+
+def probe_device(serial, ip=None):
     try:
-        run([ADB, "connect", serial], timeout=8)
-        r = run([ADB, "-s", serial, "shell",
-                 "getprop ro.product.model; cat /sys/class/net/wlan0/address /sys/class/net/eth0/address 2>/dev/null"], timeout=8)
+        if ":" in serial:
+            run([ADB, "connect", serial], timeout=8)
+        r = run([ADB, "-s", serial, "shell", PROBE], timeout=8)
     except Exception:
         return None
     out = r.stdout.decode("utf-8", "ignore")
     err = r.stderr.decode("utf-8", "ignore")
     if "unauthorized" in err or "unauthorized" in out:
-        return {"ip": ip, "estado": "autorizar"}
+        return {"ip": ip, "serial": serial, "estado": "autorizar"}
     lines = [x.strip() for x in out.splitlines() if x.strip()]
-    if not lines:
+    model = next((x[6:] for x in lines if x.startswith("MODEL=")), "")
+    if not model:
         return None
-    macs = [norm_mac(x) for x in lines[1:] if re.fullmatch(r"[0-9a-fA-F:]{17}", x)]
-    return {"ip": ip, "modelo": lines[0], "macs": macs, "estado": "ok"}
+    macs = [norm_mac(x) for x in lines if re.fullmatch(r"[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}", x)]
+    tipo = "tv" if "MSP=1" in lines else "telemovel"
+    return {"ip": ip, "serial": serial, "modelo": model, "macs": macs, "tipo": tipo, "estado": "ok"}
+
+
+def probe_tv(ip):
+    return probe_device(f"{ip}:5555", ip)
+
+
+def adb_devices():
+    try:
+        out = run([ADB, "devices"], timeout=8).stdout.decode("utf-8", "ignore")
+    except Exception:
+        return []
+    return [tuple(l.split("\t")[:2]) for l in out.splitlines()[1:] if "\t" in l]
+
+
+def parse_mdns(out):
+    return re.findall(r"_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+):(\d+)", out)
+
+
+def mdns_services():
+    try:
+        return parse_mdns(run([ADB, "mdns", "services"], timeout=8).stdout.decode("utf-8", "ignore"))
+    except Exception:
+        return []
+
+
+def find_scrcpy():
+    for c in (os.environ.get("SCRCPY"), shutil.which("scrcpy"), r"C:\scrcpy\scrcpy.exe"):
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+def phone_serial(entry):
+    macs = {norm_mac(m) for m in entry.get("macs", [])}
+    cand = [s for s, st in adb_devices() if st == "device"]
+    cand += [f"{ip}:{port}" for ip, port in mdns_services()]
+    if entry.get("ip"):
+        cand.append(f"{entry['ip']}:5555")
+    seen = set()
+    for s in cand:
+        if s in seen:
+            continue
+        seen.add(s)
+        try:
+            if ":" in s:
+                run([ADB, "connect", s], timeout=6)
+            r = run([ADB, "-s", s, "shell", "cat /sys/class/net/wlan0/address"], timeout=6)
+        except Exception:
+            continue
+        if norm_mac(r.stdout.decode("utf-8", "ignore").strip()) in macs:
+            return s
+    return entry.get("serial") if ":" not in (entry.get("serial") or ":") else None
+
+
+def launch_phone(entry):
+    sc = find_scrcpy()
+    if not sc:
+        return "Não encontrei o scrcpy. Instala-o ou define a variável SCRCPY."
+    serial = phone_serial(entry)
+    if not serial:
+        return "Não encontrei este telemóvel. Liga-o ao PC por cabo ou ativa a depuração sem fios."
+    subprocess.Popen([sc, "-s", serial, "--window-title", entry["nome"]], creationflags=NOWIN)
+    return None
 
 
 def guard_port(tv):
@@ -215,7 +283,7 @@ def mklabel(parent, text, dim=False, size=10, bg=PANEL):
 
 def chooser():
     root = tk.Tk()
-    root.title("TVs")
+    root.title("Dispositivos")
     root.configure(bg=PANEL)
     root.minsize(420, 200)
     box = tk.Frame(root, bg=PANEL)
@@ -230,19 +298,20 @@ def chooser():
     def draw():
         for w in box.winfo_children():
             w.destroy()
-        mklabel(box, "As tuas TVs", size=12).pack(anchor="w", pady=(0, 8))
+        mklabel(box, "Os teus dispositivos", size=12).pack(anchor="w", pady=(0, 8))
         if not load_tvs():
-            mklabel(box, "Ainda não juntaste nenhuma TV. Carrega em \"Procurar TVs na rede\".", dim=True).pack(anchor="w")
+            mklabel(box, "Ainda não juntaste nenhum. Carrega em \"Procurar na rede\".", dim=True).pack(anchor="w")
         for tv in load_tvs():
             row = tk.Frame(box, bg=PANEL)
             row.pack(fill="x", pady=3)
+            phone = tv.get("tipo") == "telemovel"
             mklabel(row, tv["nome"], size=11).pack(side="left")
-            extra = tv.get("ip", "")
-            if is_open(tv):
+            extra = ("telemóvel   " if phone else "") + (tv.get("ip") or "")
+            if not phone and is_open(tv):
                 extra += "   aberta"
             mklabel(row, "   " + extra, dim=True).pack(side="left")
             mkbtn(row, "Remover", lambda t=tv: remove(t)).pack(side="right", padx=(6, 0))
-            mkbtn(row, "Abrir", lambda t=tv: spawn(t["nome"])).pack(side="right")
+            mkbtn(row, "Abrir", lambda t=tv: open_entry(t)).pack(side="right")
         for w in found_box.winfo_children():
             w.destroy()
         if st["found"]:
@@ -251,9 +320,10 @@ def chooser():
             row = tk.Frame(found_box, bg=PANEL)
             row.pack(fill="x", pady=3)
             if f["estado"] == "autorizar":
-                mklabel(row, f"{f['ip']}   aceita o pedido de depuração no ecrã dessa TV e procura de novo", dim=True).pack(side="left")
+                mklabel(row, f"{f.get('ip') or f.get('serial')}   aceita o pedido de depuração no ecrã e procura de novo", dim=True).pack(side="left")
             else:
-                mklabel(row, f"{f['modelo']}   {f['ip']}", dim=True).pack(side="left")
+                kind = "TV" if f["tipo"] == "tv" else "telemóvel"
+                mklabel(row, f"{f['modelo']}   {kind}   {f.get('ip') or 'cabo USB'}", dim=True).pack(side="left")
                 mkbtn(row, "Juntar", lambda x=f: add(x)).pack(side="right")
         status.configure(text=st["msg"])
 
@@ -262,15 +332,46 @@ def chooser():
             save_tvs([t for t in load_tvs() if t["nome"] != tv["nome"]])
             draw()
 
+    def open_entry(t):
+        if t.get("tipo") != "telemovel":
+            spawn(t["nome"])
+            return
+        st["msg"] = "a abrir o telemóvel..."
+        draw()
+
+        def work():
+            erro = launch_phone(t)
+            st["msg"] = erro or ""
+            root.after(0, draw)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def pair():
+        addr = simpledialog.askstring("Emparelhar telemóvel", "No telemóvel: Opções de programador > Depuração sem fios > "
+                                      "Emparelhar com código.\n\nEscreve o endereço que aparece (por exemplo 192.168.1.50:37123):",
+                                      parent=root)
+        if not addr:
+            return
+        code = simpledialog.askstring("Emparelhar telemóvel", "Escreve o código de 6 dígitos:", parent=root)
+        if not code:
+            return
+        r = run([ADB, "pair", addr.strip(), code.strip()], timeout=30)
+        msg = (r.stdout + r.stderr).decode("utf-8", "ignore").strip()
+        messagebox.showinfo("Emparelhar", msg or "Sem resposta.", parent=root)
+        search()
+
     def add(f):
-        name = simpledialog.askstring("Nova TV", "Nome para esta TV (por exemplo Quarto):", parent=root)
+        name = simpledialog.askstring("Novo dispositivo", "Nome para este dispositivo (por exemplo Quarto):", parent=root)
         if not name:
             return
         tvs = load_tvs()
         if any(t["nome"] == name for t in tvs):
             messagebox.showinfo("TVs", "Já existe uma TV com esse nome.", parent=root)
             return
-        tvs.append({"nome": name, "ip": f["ip"], "macs": f["macs"]})
+        entry = {"nome": name, "ip": f.get("ip"), "macs": f["macs"], "tipo": f["tipo"]}
+        if not f.get("ip"):
+            entry["serial"] = f["serial"]
+        tvs.append(entry)
         save_tvs(tvs)
         st["found"] = [x for x in st["found"] if x is not f]
         draw()
@@ -285,25 +386,48 @@ def chooser():
             known_macs = {norm_mac(m) for t in tvs for m in t.get("macs", [])}
             pre = prefixes(tvs[0].get("ip") if tvs else None)
             res = []
+            infos = []
+            tried = set()
             for ip in scan(pre):
-                info = probe_tv(ip)
+                tried.add(f"{ip}:5555")
+                infos.append(probe_tv(ip))
+            for ip, port in mdns_services():
+                if f"{ip}:{port}" not in tried:
+                    tried.add(f"{ip}:{port}")
+                    infos.append(probe_device(f"{ip}:{port}", ip))
+            for serial, state in adb_devices():
+                if serial in tried or serial.startswith("emulator"):
+                    continue
+                if state == "unauthorized":
+                    infos.append({"ip": None, "serial": serial, "estado": "autorizar"})
+                elif state == "device":
+                    infos.append(probe_device(serial, serial.split(":")[0] if ":" in serial else None))
+            seen_macs = set()
+            for info in infos:
                 if not info:
                     continue
+                ip = info.get("ip")
                 if info["estado"] == "ok" and (set(info["macs"]) & known_macs):
                     for t in tvs:
-                        if set(norm_mac(m) for m in t.get("macs", [])) & set(info["macs"]) and t.get("ip") != ip:
+                        if ip and set(norm_mac(m) for m in t.get("macs", [])) & set(info["macs"]) and t.get("ip") != ip:
                             update_tv(t["nome"], ip=ip)
                     continue
                 if info["estado"] == "ok" and ip in known_ips and not info["macs"]:
                     continue
+                if info["estado"] == "ok":
+                    key = tuple(info["macs"])
+                    if key in seen_macs:
+                        continue
+                    seen_macs.add(key)
                 res.append(info)
             st["found"] = res
-            st["msg"] = "nenhuma TV nova encontrada" if not res else ""
+            st["msg"] = "nenhum dispositivo novo encontrado" if not res else ""
             root.after(0, draw)
 
         threading.Thread(target=work, daemon=True).start()
 
-    mkbtn(foot, "Procurar TVs na rede", search).pack(side="left")
+    mkbtn(foot, "Procurar na rede", search).pack(side="left")
+    mkbtn(foot, "Emparelhar telemóvel", pair).pack(side="left", padx=(6, 0))
     status.pack(side="left", padx=12)
     draw()
     if not load_tvs():
@@ -1086,11 +1210,19 @@ def main():
     if args:
         for tv in tvs:
             if tv["nome"].lower() == args[0].lower():
+                if tv.get("tipo") == "telemovel":
+                    erro = launch_phone(tv)
+                    if erro:
+                        r = tk.Tk()
+                        r.withdraw()
+                        messagebox.showinfo("Telemóvel", erro)
+                        r.destroy()
+                    return
                 viewer(tv)
                 return
         chooser()
         return
-    if len(tvs) == 1:
+    if len(tvs) == 1 and tvs[0].get("tipo") != "telemovel":
         viewer(tvs[0])
     else:
         chooser()
