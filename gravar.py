@@ -94,7 +94,7 @@ class AviMjpeg:
 
 
 class Gravador:
-    def __init__(self, pasta, nome, largura, altura, fps, taxa, base, ao_terminar=None):
+    def __init__(self, pasta, nome, largura, altura, fps, taxa, base, ao_terminar=None, limite_s=0):
         os.makedirs(pasta, exist_ok=True)
         self.pasta = pasta
         self.nome = nome
@@ -104,6 +104,7 @@ class Gravador:
         self.taxa = taxa
         self.base = base
         self.ao_terminar = ao_terminar
+        self.limite_s = limite_s
         self.lock = threading.Lock()
         self.ultimo = None
         self.novo = False
@@ -149,6 +150,9 @@ class Gravador:
         proximo = time.time()
         while not self.parar_ev.is_set():
             agora = time.time()
+            if self.limite_s and agora - self.inicio >= self.limite_s:
+                self.parar_ev.set()
+                break
             if agora < proximo:
                 time.sleep(min(0.01, proximo - agora))
                 continue
