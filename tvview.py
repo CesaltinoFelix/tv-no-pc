@@ -25,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageTk
 
 from gravar import Gravador
+import definicoes as dfn
 
 def find_adb():
     for c in (os.environ.get("ADB"), shutil.which("adb"), r"C:\scrcpy\adb.exe",
@@ -40,7 +41,8 @@ CONF = os.path.join(BASE, "tvs.json")
 PRINTS = os.path.join(BASE, "prints")
 GRAVACOES = os.path.join(BASE, "gravacoes")
 REC_FPS = 10
-FILES = (("cap.jar", "/data/local/tmp/cap.jar"), ("libfast.so", "/data/local/tmp/libfast.so"))
+FILES = (("cap.jar", "/data/local/tmp/cap.jar"), ("libfast.so", "/data/local/tmp/libfast.so"),
+         ("agenda.sh", "/data/local/tmp/agenda.sh"))
 W, H, Q, FPS = 1280, 720, 75, 15
 TV_W, TV_H = 1280, 720
 CAST_GAIN_DB = 18
@@ -201,6 +203,55 @@ def parse_mdns(out):
     return re.findall(r"_adb-tls-connect\._tcp\.?\s+(\d+\.\d+\.\d+\.\d+):(\d+)", out)
 
 
+def mdns_detalhe():
+    out = run([ADB, "mdns", "services"], timeout=8).stdout.decode("utf-8", "ignore")
+    return [(n, k, ip, p) for n, k, ip, p in
+            re.findall(r"(\S+)\s+(_adb-tls-(?:pairing|connect)\._tcp)\.?\s+(\d+\.\d+\.\d+\.\d+):(\d+)", out)]
+
+
+def parear(addr, code):
+    try:
+        r = run([ADB, "pair", addr, code], timeout=30)
+        return (r.stdout + r.stderr).decode("utf-8", "ignore")
+    except Exception as e:
+        return str(e)
+
+
+class Fluxo(tk.Frame):
+    def __init__(self, pai, **kw):
+        super().__init__(pai, **kw)
+        self.grupos = []
+        self.largura = 0
+        self.bind("<Configure>", self._conf)
+
+    def juntar_grupo(self, g):
+        self.grupos.append(g)
+        self.after(80, self.arrumar)
+
+    def _conf(self, ev):
+        if ev.width != self.largura:
+            self.largura = ev.width
+            self.after_idle(self.arrumar)
+
+    def arrumar(self):
+        w = self.winfo_width()
+        if w < 50:
+            return
+        x = y = alt = 0
+        for g in self.grupos:
+            gw, gh = g.winfo_reqwidth(), g.winfo_reqheight()
+            if x > 0 and x + gw > w:
+                x = 0
+                y += alt + 6
+                alt = 0
+            g.place(x=x, y=y)
+            x += gw + 18
+            alt = max(alt, gh)
+        total = y + alt
+        if int(self.cget("height")) != total:
+            self.configure(height=total)
+
+
 def mdns_services():
     try:
         return parse_mdns(run([ADB, "mdns", "services"], timeout=8).stdout.decode("utf-8", "ignore"))
@@ -347,18 +398,9 @@ def chooser():
         threading.Thread(target=work, daemon=True).start()
 
     def pair():
-        addr = simpledialog.askstring("Emparelhar telemóvel", "No telemóvel: Opções de programador > Depuração sem fios > "
-                                      "Emparelhar com código.\n\nEscreve o endereço que aparece (por exemplo 192.168.1.50:37123):",
-                                      parent=root)
-        if not addr:
-            return
-        code = simpledialog.askstring("Emparelhar telemóvel", "Escreve o código de 6 dígitos:", parent=root)
-        if not code:
-            return
-        r = run([ADB, "pair", addr.strip(), code.strip()], timeout=30)
-        msg = (r.stdout + r.stderr).decode("utf-8", "ignore").strip()
-        messagebox.showinfo("Emparelhar", msg or "Sem resposta.", parent=root)
-        search()
+        ctx = {"cores": (BG, PANEL, BTN, FG, DIM, ACC), "mkbtn": mkbtn, "mklabel": mklabel, "mdns": mdns_detalhe,
+               "parear": parear, "depois": lambda: root.after(0, search)}
+        dfn.emparelhar(root, ctx)
 
     def add(f):
         name = simpledialog.askstring("Novo dispositivo", "Nome para este dispositivo (por exemplo Quarto):", parent=root)
@@ -567,7 +609,8 @@ def viewer(tv):
     V = {"stop": False, "proc": None, "ok": False, "msg": "a procurar a TV", "epoch": 0, "black_since": None, "rx": 0}
     C = {"sock": None, "port": None, "serial": None}
     A = {"proc": None, "last": 0.0}
-    S = {"vol": None, "pc_gain": 3.0, "pc_mute": False, "tv_dragging": False, "dark": None,
+    cfgd = dfn.juntar(tv)
+    S = {"vol": None, "pc_gain": cfgd["ganho_pc"] / 100.0, "pc_mute": False, "tv_dragging": False, "dark": None,
          "vw": 960, "vh": 540, "full": False}
     raw = queue.Queue(maxsize=3)
     ready = collections.deque()
@@ -603,6 +646,9 @@ def viewer(tv):
                     h = hashlib.md5(f.read()).hexdigest()
                 if remote.get(rp) != h:
                     adb("push", lp, rp, timeout=60)
+            adb("shell", "[ -f /data/local/tmp/agenda.pid ] && kill $(cat /data/local/tmp/agenda.pid) 2>/dev/null; "
+                         "rm -f /data/local/tmp/agenda.pid; "
+                         "nohup setsid sh /data/local/tmp/agenda.sh </dev/null >/dev/null 2>&1 &", timeout=8)
             return True
         except Exception:
             return False
@@ -679,7 +725,8 @@ def viewer(tv):
         fails = 0
         while not V["stop"]:
             cmd = [ADB, "-s", T["serial"], "exec-out",
-                   f"CLASSPATH=/data/local/tmp/cap.jar app_process /system/bin Cap stream {W} {H} {Q} {FPS} 2"]
+                   f"CLASSPATH=/data/local/tmp/cap.jar app_process /system/bin Cap stream "
+                   f"{dfn.tamanho(cfgd)[0]} {dfn.tamanho(cfgd)[1]} {cfgd['jpeg']} {cfgd['fps']} 2"]
             try:
                 proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                         creationflags=NOWIN)
@@ -830,21 +877,20 @@ def viewer(tv):
 
     root = tk.Tk()
     root.title(tv["nome"])
-    root.geometry("1100x780")
+    root.geometry("1180x800")
     root.configure(bg=BG)
-    root.minsize(760, 560)
+    root.minsize(430, 450)
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure("Tv.Horizontal.TScale", background="#aab0b8", troughcolor=BTN, bordercolor=PANEL,
                     lightcolor="#aab0b8", darkcolor="#aab0b8", gripcount=0)
     style.map("Tv.Horizontal.TScale", background=[("active", "#ffffff")])
 
+    bar = tk.Frame(root, bg=PANEL)
+    bar.pack(side="bottom", fill="x")
     video = tk.Label(root, bg="black", bd=0)
     video.pack(fill="both", expand=True)
     status = tk.Label(root, text="", bg="black", fg=DIM, font=("Segoe UI", 11))
-
-    bar = tk.Frame(root, bg=PANEL)
-    bar.pack(fill="x")
 
     def mkscale(parent, lo, hi, length):
         return ttk.Scale(parent, from_=lo, to=hi, orient="horizontal", length=length, style="Tv.Horizontal.TScale",
@@ -869,43 +915,60 @@ def viewer(tv):
         cur = S["vol"] if S["vol"] is not None else 0
         set_tv_volume(cur + delta)
 
-    row1 = tk.Frame(bar, bg=PANEL)
-    row1.pack(fill="x", padx=12, pady=(10, 4))
-    mklabel(row1, "Volume da TV").pack(side="left")
-    mkbtn(row1, "\u2212", lambda: step_volume(-5)).pack(side="left", padx=(10, 4))
-    tv_scale = mkscale(row1, 0, 100, 140)
+    flow = Fluxo(bar, bg=PANEL)
+    flow.pack(fill="x", padx=12, pady=8)
+
+    def grupo():
+        g = tk.Frame(flow, bg=PANEL)
+        flow.juntar_grupo(g)
+        return g
+
+    g_vol = grupo()
+    mklabel(g_vol, "Volume da TV").pack(side="left")
+    mkbtn(g_vol, "\u2212", lambda: step_volume(-5)).pack(side="left", padx=(10, 4))
+    tv_scale = mkscale(g_vol, 0, 100, 120)
     tv_scale.pack(side="left")
-    mkbtn(row1, "+", lambda: step_volume(5)).pack(side="left", padx=(4, 8))
-    tv_value = mklabel(row1, "--")
+    mkbtn(g_vol, "+", lambda: step_volume(5)).pack(side="left", padx=(4, 8))
+    tv_value = mklabel(g_vol, "--")
     tv_value.configure(width=4)
     tv_value.pack(side="left")
-    mkbtn(row1, "Silenciar TV", lambda: press("mute")).pack(side="left", padx=(6, 18))
-    mklabel(row1, "Som no PC").pack(side="left")
-    pc_scale = mkscale(row1, 0, 400, 100)
-    pc_scale.set(300)
+    g_mut = grupo()
+    mkbtn(g_mut, "Silenciar TV", lambda: press("mute")).pack(side="left")
+
+    g_pc = grupo()
+    mklabel(g_pc, "Som no PC").pack(side="left")
+    pc_scale = mkscale(g_pc, 0, 400, 100)
+    pc_scale.set(cfgd["ganho_pc"])
     pc_scale.pack(side="left", padx=(10, 6))
-    pc_value = mklabel(row1, "300%")
+    pc_value = mklabel(g_pc, f"{cfgd['ganho_pc']}%")
     pc_value.configure(width=5)
     pc_value.pack(side="left")
-    pc_mute_btn = mkbtn(row1, "Mudo", lambda: toggle_pc_mute())
+    pc_mute_btn = mkbtn(g_pc, "Mudo", lambda: toggle_pc_mute())
     pc_mute_btn.pack(side="left", padx=(6, 0))
-    full_btn = mkbtn(row1, "Ecrã inteiro", lambda: toggle_full())
-    full_btn.pack(side="right")
-    mkbtn(row1, "Outra TV", lambda: spawn("--escolher")).pack(side="right", padx=(0, 6))
 
-    row2 = tk.Frame(bar, bg=PANEL)
-    row2.pack(fill="x", padx=12, pady=(4, 12))
+    g_jan = grupo()
+    mkbtn(g_jan, "Definições", lambda: abrir_def()).pack(side="left", padx=(0, 6))
+    mkbtn(g_jan, "Outra TV", lambda: spawn("--escolher")).pack(side="left", padx=(0, 6))
+    mkbtn(g_jan, "Esconder controlos", lambda: toggle_bar()).pack(side="left", padx=(0, 6))
+    full_btn = mkbtn(g_jan, "Ecrã inteiro", lambda: toggle_full())
+    full_btn.pack(side="left")
+
+    g_nav = grupo()
     for text, name in (("Início", "home"), ("Voltar", "back"), ("Menu", "menu")):
-        mkbtn(row2, text, lambda n=name: press(n)).pack(side="left", padx=(0, 6))
-    tk.Frame(row2, bg=PANEL, width=14).pack(side="left")
+        mkbtn(g_nav, text, lambda n=name: press(n)).pack(side="left", padx=(0, 6))
+
+    g_dir = grupo()
     for text, name in (("\u25C4", "left"), ("\u25B2", "up"), ("\u25BC", "down"), ("\u25BA", "right")):
-        mkbtn(row2, text, lambda n=name: press(n), width=3).pack(side="left", padx=(0, 4))
-    mkbtn(row2, "OK", lambda: press("ok"), width=4).pack(side="left", padx=(2, 6))
-    tk.Frame(row2, bg=PANEL, width=14).pack(side="left")
-    mkbtn(row2, "Entrada", lambda: press("input")).pack(side="left", padx=(0, 6))
-    mkbtn(row2, "Canal \u2212", lambda: press("ch_down")).pack(side="left", padx=(0, 6))
-    mkbtn(row2, "Canal +", lambda: press("ch_up")).pack(side="left", padx=(0, 6))
-    mkbtn(row2, "\u23EF", lambda: press("play"), width=3).pack(side="left", padx=(0, 6))
+        mkbtn(g_dir, text, lambda n=name: press(n), width=3).pack(side="left", padx=(0, 4))
+    mkbtn(g_dir, "OK", lambda: press("ok"), width=4).pack(side="left", padx=(2, 0))
+
+    g_src = grupo()
+    mkbtn(g_src, "Entrada", lambda: abrir_entradas()).pack(side="left", padx=(0, 6))
+    mkbtn(g_src, "Canal \u2212", lambda: press("ch_down")).pack(side="left", padx=(0, 6))
+    mkbtn(g_src, "Canal +", lambda: press("ch_up")).pack(side="left", padx=(0, 6))
+    mkbtn(g_src, "\u23EF", lambda: press("play"), width=3).pack(side="left")
+
+    g_acc = grupo()
 
     def standby():
         if messagebox.askyesno("Repouso", "Pôr a TV em repouso?\n\nNo repouso a TV desliga o Wi-Fi e só volta a "
@@ -942,11 +1005,50 @@ def viewer(tv):
                 S["vol"] = v
             S["dark"] = False
 
-    mkbtn(row2, "Repouso", standby).pack(side="right")
-    rec_btn = mkbtn(row2, "Gravar", lambda: toggle_rec())
-    rec_btn.pack(side="right", padx=(0, 6))
-    dark_btn = mkbtn(row2, "Apagar ecrã", toggle_dark)
-    dark_btn.pack(side="right", padx=(0, 6))
+    rec_btn = mkbtn(g_acc, "Gravar", lambda: toggle_rec())
+    rec_btn.pack(side="left", padx=(0, 6))
+    dark_btn = mkbtn(g_acc, "Apagar ecrã", toggle_dark)
+    dark_btn.pack(side="left", padx=(0, 6))
+    mkbtn(g_acc, "Repouso", standby).pack(side="left")
+
+    def abrir_entradas():
+        def work():
+            try:
+                r = adb("shell", "am start -n com.hisilicon.tvsetting/.main.QuickSourceActivity", timeout=8)
+                if b"Error" in r.stdout + r.stderr:
+                    press("input")
+            except Exception:
+                press("input")
+        threading.Thread(target=work, daemon=True).start()
+
+    def agenda_ler():
+        r = adb("shell", "cat /data/local/tmp/agenda.conf 2>/dev/null", timeout=8)
+        return r.stdout.decode("utf-8", "ignore").replace("\r", "")
+
+    def agenda_gravar(txt):
+        subprocess.run([ADB, "-s", T["serial"], "shell", "cat > /data/local/tmp/agenda.conf"], input=txt.encode(),
+                       capture_output=True, timeout=10, creationflags=NOWIN)
+
+    def guardar_def(novo):
+        mudou_img = any(novo[k] != cfgd[k] for k in ("res", "jpeg", "fps"))
+        cfgd.update(novo)
+        tv["definicoes"] = dict(cfgd)
+        try:
+            update_tv(tv["nome"], definicoes=dict(cfgd))
+        except Exception:
+            pass
+        S["pc_gain"] = cfgd["ganho_pc"] / 100.0
+        pc_scale.set(cfgd["ganho_pc"])
+        if mudou_img and V["proc"]:
+            try:
+                V["proc"].kill()
+            except Exception:
+                pass
+
+    def abrir_def():
+        ctx = {"tv": tv, "cores": (BG, PANEL, BTN, FG, DIM, ACC), "mkbtn": mkbtn, "mklabel": mklabel, "mkscale": mkscale,
+               "agenda_ler": agenda_ler, "agenda_gravar": agenda_gravar, "guardar": guardar_def}
+        dfn.definicoes(root, ctx)
 
     def rec_terminou(ficheiros, convertido):
         rec["msg"] = "gravação guardada em gravacoes" + ("" if convertido else " (AVI)")
@@ -958,7 +1060,10 @@ def viewer(tv):
             if not V["ok"]:
                 return
             nome = tv["nome"] + time.strftime("-%Y%m%d-%H%M%S")
-            rec["g"] = Gravador(GRAVACOES, nome, W, H, REC_FPS, AUDIO_RATE, BASE, ao_terminar=rec_terminou)
+            tw, th = dfn.tamanho(cfgd)
+            pasta = cfgd["rec_pasta"] or GRAVACOES
+            rec["g"] = Gravador(pasta, nome, tw, th, REC_FPS, AUDIO_RATE, BASE, ao_terminar=rec_terminou,
+                                limite_s=int(cfgd["rec_min"]) * 60)
         else:
             rec["g"] = None
             g.parar()
@@ -995,7 +1100,24 @@ def viewer(tv):
         bar.place_forget()
         ui["bar_shown"] = False
 
+    show_btn = mkbtn(root, "Mostrar controlos", lambda: toggle_bar())
+
+    def toggle_bar(_e=None):
+        if S["full"]:
+            return
+        if ui.get("bar_off"):
+            ui["bar_off"] = False
+            show_btn.place_forget()
+            bar.pack(side="bottom", fill="x", before=video)
+        else:
+            ui["bar_off"] = True
+            bar.pack_forget()
+            show_btn.place(relx=1.0, rely=1.0, x=-10, y=-10, anchor="se")
+            show_btn.lift()
+
     def toggle_full(_e=None):
+        if not S["full"] and ui.get("bar_off"):
+            toggle_bar()
         S["full"] = not S["full"]
         root.attributes("-fullscreen", S["full"])
         if S["full"]:
@@ -1005,7 +1127,7 @@ def viewer(tv):
             ui["hide_at"] = time.time() + 2.5
         else:
             bar.place_forget()
-            bar.pack(fill="x")
+            bar.pack(side="bottom", fill="x", before=video)
             ui["bar_shown"] = True
             full_btn.configure(text="Ecrã inteiro")
             video.configure(cursor="")
@@ -1060,6 +1182,11 @@ def viewer(tv):
             return None
 
     def tick():
+        g = rec["g"]
+        if g is not None and g.parar_ev.is_set():
+            rec["g"] = None
+            rec["msg"] = "a guardar a gravação (duração atingida)"
+            rec["msg_ate"] = time.time() + 30
         f = pick_frame()
         if f is not None:
             ep, ms, shown, img, geom = f
@@ -1192,12 +1319,16 @@ def viewer(tv):
     root.bind("<s>", save)
     root.bind("<S>", save)
     root.bind("<F11>", toggle_full)
+    root.bind("<c>", toggle_bar)
+    root.bind("<C>", toggle_bar)
     root.bind("<f>", toggle_full)
     root.bind("<F>", toggle_full)
     root.bind("<Escape>", on_escape)
     root.protocol("WM_DELETE_WINDOW", close)
     root.focus_set()
     tick()
+    if cfgd["inteiro"]:
+        root.after(700, toggle_full)
     root.mainloop()
 
 
