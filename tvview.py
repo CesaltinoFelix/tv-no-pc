@@ -268,24 +268,35 @@ def find_scrcpy():
 
 def phone_serial(entry):
     macs = {norm_mac(m) for m in entry.get("macs", [])}
+    ip = entry.get("ip")
     cand = [s for s, st in adb_devices() if st == "device"]
-    cand += [f"{ip}:{port}" for ip, port in mdns_services()]
-    if entry.get("ip"):
-        cand.append(f"{entry['ip']}:5555")
+    cand += [f"{mip}:{port}" for mip, port in mdns_services()]
+    if ip:
+        cand.append(f"{ip}:5555")
     seen = set()
     for s in cand:
         if s in seen:
             continue
         seen.add(s)
-        try:
-            if ":" in s:
+        if macs:
+            try:
+                if ":" in s:
+                    run([ADB, "connect", s], timeout=6)
+                r = run([ADB, "-s", s, "shell", "cat /sys/class/net/wlan0/address"], timeout=6)
+            except Exception:
+                continue
+            if norm_mac(r.stdout.decode("utf-8", "ignore").strip()) in macs:
+                return s
+        elif ip and s.startswith(f"{ip}:"):
+            try:
                 run([ADB, "connect", s], timeout=6)
-            r = run([ADB, "-s", s, "shell", "cat /sys/class/net/wlan0/address"], timeout=6)
-        except Exception:
-            continue
-        if norm_mac(r.stdout.decode("utf-8", "ignore").strip()) in macs:
+            except Exception:
+                continue
             return s
-    return entry.get("serial") if ":" not in (entry.get("serial") or ":") else None
+    serial = entry.get("serial")
+    if serial and ":" not in serial and serial in {s for s, st in adb_devices() if st == "device"}:
+        return serial
+    return None
 
 
 def launch_phone(entry):
