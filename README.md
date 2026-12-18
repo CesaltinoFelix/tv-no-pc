@@ -13,6 +13,7 @@ Feito e testado com uma TV Android 14 genérica com chip Hisilicon Hi3751. Outra
 - Grava o ecrã e o som num ficheiro (botão Gravar ou tecla R), em `gravacoes`. Se o `ffmpeg` estiver no PATH ou em `tools\ffmpeg\bin`, converte para MP4 no fim; senão fica em AVI, que o Windows já abre.
 - Os controlos reorganizam-se sozinhos quando se redimensiona a janela e podem esconder-se (tecla C). A tecla E abre a lista de entradas da TV.
 - Definições (botão Definições): tamanho, qualidade e imagens por segundo, ganho do som no PC, duração máxima e pasta das gravações, abrir em ecrã inteiro, e uma agenda que corre na própria TV (apagar o ecrã, acender, pôr em repouso a horas marcadas ou daqui a N minutos). Ficam guardadas por TV em `tvs.json`.
+- Ver e mexer na TV a partir do telemóvel, pela mesma Wi-Fi de casa (sem instalar nada no telemóvel): liga-se em Definições → Geral com uma senha. O botão Código QR mostra um código para abrir direito, sem escrever IP nem senha; tem imagem, som e ecrã inteiro (com o telemóvel deitado).
 - Não precisa de instalar Python, `adb` nem `scrcpy`: tudo o resto desta lista corre a partir de um só `.exe`.
 - Procura a TV pelo endereço físico (MAC) se o IP mudar. Suporta várias TVs, uma janela por TV.
 - Procura também telemóveis e tablets (cabo USB, depuração sem fios com emparelhamento, ou `adb tcpip 5555`). O botão Emparelhar telemóvel lista os telemóveis da rede que estão à espera do código, sem ser preciso saber o IP (também há o campo do endereço à mão). Esses abrem no `scrcpy`, que já faz o melhor trabalho em telemóveis.
@@ -24,7 +25,7 @@ Feito e testado com uma TV Android 14 genérica com chip Hisilicon Hi3751. Outra
 **A trabalhar a partir do código (para alterar o programa):**
 
 1. Na TV, liga a depuração USB e a depuração por rede (ADB na porta 5555).
-2. No PC, instala o Python 3 com `pip install pillow numpy`. O `adb` e o `scrcpy` já vêm na pasta `ferramentas`, não é preciso instalar mais nada.
+2. No PC, instala o Python 3 com `pip install pillow numpy qrcode`. O `adb` e o `scrcpy` já vêm na pasta `ferramentas`, não é preciso instalar mais nada.
 3. Corre `abrir-tv.bat`. Na primeira vez abre a lista e procura as TVs na rede. Aceita o pedido de depuração no ecrã da TV.
 
 `lista-de-tvs.bat` abre a lista de TVs. As TVs ficam guardadas em `tvs.json`, ao lado do programa (ver `tvs.example.json`); no `.exe` empacotado ficam em `%APPDATA%\TV no PC`, para não se perderem quando o `.exe` for substituído por uma versão nova.
