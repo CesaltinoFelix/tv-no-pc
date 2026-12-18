@@ -13,3 +13,9 @@ launcher/fotos/
 launcher/*.apk
 launcher/*.keystore
 launcher/*.idsig
+depuracao/build/
+depuracao/*.apk
+depuracao/*.keystore
+depuracao/*.idsig
+dist/
+build_pyinstaller/
