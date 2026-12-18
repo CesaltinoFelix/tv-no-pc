@@ -125,8 +125,14 @@ def criar_handler(senha, obter_jpeg, acoes):
         def autenticado(self):
             if not senha:
                 return False
-            esperado = "Basic " + base64.b64encode(f"tv:{senha}".encode()).decode()
-            return self.headers.get("Authorization") == esperado
+            auth = self.headers.get("Authorization", "")
+            if not auth.startswith("Basic "):
+                return False
+            try:
+                decodificado = base64.b64decode(auth[6:]).decode("utf-8", "ignore")
+            except Exception:
+                return False
+            return decodificado.rpartition(":")[2] == senha
 
         def pedir_senha(self):
             self.send_response(401)
@@ -184,17 +190,15 @@ def criar_handler(senha, obter_jpeg, acoes):
     return Handler
 
 
-def tailscale_ip():
-    for c in (r"C:\Program Files\Tailscale\tailscale.exe", shutil.which("tailscale")):
-        if c and os.path.exists(c):
-            try:
-                r = run([c, "ip", "-4"], timeout=5)
-                ip = r.stdout.decode("utf-8", "ignore").strip().splitlines()[0]
-                if ip:
-                    return ip
-            except Exception:
-                pass
-    return None
+def ip_local():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except Exception:
+        return None
+    finally:
+        s.close()
 
 
 KEY = {
@@ -1193,9 +1197,10 @@ def viewer(tv):
         pc_scale.set(cfgd["ganho_pc"])
         iniciar_servidor_movel()
         if cfgd.get("ver_telemovel") and servidor_movel.get("srv"):
-            ip = tailscale_ip()
-            endereco = f"{ip}:{PORTA_MOVEL}" if ip else f"<ip-da-rede>:{PORTA_MOVEL}"
-            messagebox.showinfo("Ver no telemóvel", f"No navegador do telemóvel, abre:\n\nhttp://{endereco}", parent=root)
+            ip = ip_local()
+            endereco = f"{ip}:{PORTA_MOVEL}" if ip else f"<ip-deste-pc>:{PORTA_MOVEL}"
+            messagebox.showinfo("Ver no telemóvel", f"No telemóvel, na mesma Wi-Fi desta casa, abre no navegador:\n\n"
+                                                      f"http://{endereco}", parent=root)
         if mudou_img and V["proc"]:
             try:
                 V["proc"].kill()
