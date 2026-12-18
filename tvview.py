@@ -19,13 +19,14 @@ import time
 import tkinter as tk
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, quote
 from ctypes import wintypes
 from tkinter import messagebox, simpledialog, ttk
 
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
+import qrcode
 from PIL import Image, ImageTk
 
 from gravar import Gravador
@@ -261,6 +262,36 @@ def ip_local():
         return None
     finally:
         s.close()
+
+
+def url_movel(ip, porta, senha):
+    userinfo = f"qualquer:{quote(senha, safe='')}@" if senha else ""
+    return f"http://{userinfo}{ip}:{porta}/"
+
+
+def mostrar_qr(root, url):
+    try:
+        img = qrcode.make(url).convert("RGB").resize((320, 320), Image.NEAREST)
+        foto = ImageTk.PhotoImage(img)
+    except Exception:
+        foto = None
+    jan = tk.Toplevel(root)
+    jan.title("Ver no telemóvel")
+    jan.configure(bg=PANEL)
+    jan.transient(root)
+    tk.Label(jan, text="Aponta a câmara do telemóvel a este código:", bg=PANEL, fg=FG,
+             font=("Segoe UI", 11)).pack(padx=24, pady=(18, 10))
+    if foto is not None:
+        lbl = tk.Label(jan, image=foto, bg=PANEL)
+        lbl.image = foto
+        lbl.pack(padx=24, pady=4)
+    tk.Label(jan, text="Ou escreve isto no navegador do telemóvel:", bg=PANEL, fg=DIM,
+             font=("Segoe UI", 9)).pack(pady=(14, 2))
+    e = tk.Entry(jan, bg=BTN, fg=FG, justify="center", bd=0, font=("Segoe UI", 10), readonlybackground=BTN)
+    e.insert(0, url)
+    e.configure(state="readonly")
+    e.pack(padx=24, pady=(0, 18), fill="x")
+    mkbtn(jan, "Fechar", jan.destroy).pack(pady=(0, 18))
 
 
 KEY = {
@@ -1170,6 +1201,7 @@ def viewer(tv):
 
     g_jan = grupo()
     mkbtn(g_jan, "Definições", lambda: abrir_def()).pack(side="left", padx=(0, 6))
+    mkbtn(g_jan, "Código QR", lambda: abrir_qr()).pack(side="left", padx=(0, 6))
     mkbtn(g_jan, "Outra TV", lambda: spawn("--escolher")).pack(side="left", padx=(0, 6))
     mkbtn(g_jan, "Esconder controlos", lambda: toggle_bar()).pack(side="left", padx=(0, 6))
     full_btn = mkbtn(g_jan, "Ecrã inteiro", lambda: toggle_full())
@@ -1265,10 +1297,7 @@ def viewer(tv):
         pc_scale.set(cfgd["ganho_pc"])
         iniciar_servidor_movel()
         if cfgd.get("ver_telemovel") and servidor_movel.get("srv"):
-            ip = ip_local()
-            endereco = f"{ip}:{PORTA_MOVEL}" if ip else f"<ip-deste-pc>:{PORTA_MOVEL}"
-            messagebox.showinfo("Ver no telemóvel", f"No telemóvel, na mesma Wi-Fi desta casa, abre no navegador:\n\n"
-                                                      f"http://{endereco}", parent=root)
+            abrir_qr()
         if mudou_img and V["proc"]:
             try:
                 V["proc"].kill()
@@ -1316,6 +1345,17 @@ def viewer(tv):
             return
         servidor_movel["srv"] = srv
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def abrir_qr():
+        if not (cfgd.get("ver_telemovel") and servidor_movel.get("srv")):
+            messagebox.showinfo("Telemóvel", 'Liga primeiro "Ver e mexer na TV a partir do telemóvel" em '
+                                              "Definições → Geral.", parent=root)
+            return
+        ip = ip_local()
+        if not ip:
+            messagebox.showinfo("Telemóvel", "Não consegui descobrir o IP deste PC na rede.", parent=root)
+            return
+        mostrar_qr(root, url_movel(ip, PORTA_MOVEL, cfgd["senha_movel"]))
 
     def abrir_def():
         ctx = {"tv": tv, "cores": (BG, PANEL, BTN, FG, DIM, ACC), "mkbtn": mkbtn, "mklabel": mklabel, "mkscale": mkscale,
