@@ -172,7 +172,7 @@ def definicoes(root, ctx):
 
     tk.Frame(ge, bg=PANEL, height=18).pack()
     v_ver = tk.BooleanVar(value=bool(cfg["ver_telemovel"]))
-    tk.Checkbutton(ge, text="Ver e mexer na TV a partir do telemóvel (pelo Tailscale)", variable=v_ver, bg=PANEL,
+    tk.Checkbutton(ge, text="Ver e mexer na TV a partir do telemóvel (na mesma Wi-Fi de casa)", variable=v_ver, bg=PANEL,
                    fg=FG, selectcolor=BTN, activebackground=PANEL, activeforeground=FG, font=("Segoe UI", 10), bd=0,
                    highlightthickness=0).pack(anchor="w", pady=7)
     d2 = mklabel(ge, "Precisa de uma senha, para quem mais estiver na mesma rede não conseguir abrir.", dim=True)
