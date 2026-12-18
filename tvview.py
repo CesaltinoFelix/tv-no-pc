@@ -88,7 +88,9 @@ button:active{background:#383d45}
 </style></head>
 <body>
 <img src="/stream">
+<audio id="som" preload="none"></audio>
 <div class="barra">
+<button id="btsom" onclick="ligarSom()">&#128266; Som</button>
 <button onclick="k('vol_down')">&minus;</button>
 <button onclick="k('vol_up')">+</button>
 <button onclick="k('mute')">Silenciar</button>
@@ -108,6 +110,13 @@ button:active{background:#383d45}
 </div>
 <script>
 function k(nome){ fetch('/k?nome=' + nome); }
+function ligarSom(){
+  var a = document.getElementById('som');
+  if (!a.src){ a.src = '/audio?' + Date.now(); }
+  a.play().then(function(){
+    document.getElementById('btsom').textContent = 'Som (ligado)';
+  }).catch(function(){});
+}
 </script>
 </body></html>"""
 
@@ -117,7 +126,14 @@ class ServidorMovel(http.server.ThreadingHTTPServer):
     daemon_threads = True
 
 
-def criar_handler(senha, obter_jpeg, acoes):
+def cabecalho_wav(rate, canais=2, bits=16):
+    bloco = canais * bits // 8
+    tam = 0x7FFFFFFF
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", tam, b"WAVE", b"fmt ", 16, 1, canais, rate,
+                        rate * bloco, bloco, bits, b"data", tam)
+
+
+def criar_handler(senha, obter_jpeg, acoes, audio_rate, novo_ouvinte_audio, fechar_ouvinte_audio):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -153,6 +169,8 @@ def criar_handler(senha, obter_jpeg, acoes):
                 self.wfile.write(corpo)
             elif caminho == "/stream":
                 self.servir_stream()
+            elif caminho == "/audio":
+                self.servir_audio()
             elif caminho == "/k":
                 qs = parse_qs(urlparse(self.path).query)
                 nome = (qs.get("nome") or [""])[0]
@@ -187,6 +205,25 @@ def criar_handler(senha, obter_jpeg, acoes):
                     self.wfile.write(b"\r\n")
             except Exception:
                 return
+
+        def servir_audio(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            q = novo_ouvinte_audio()
+            try:
+                self.wfile.write(cabecalho_wav(audio_rate))
+                while True:
+                    try:
+                        data = q.get(timeout=1)
+                    except queue.Empty:
+                        continue
+                    self.wfile.write(data)
+            except Exception:
+                pass
+            finally:
+                fechar_ouvinte_audio(q)
     return Handler
 
 
@@ -746,7 +783,7 @@ class Player:
 
 
 def viewer(tv):
-    WEB = {"jpeg": None}
+    WEB = {"jpeg": None, "ouvintes": [], "lock": threading.Lock()}
     guard = socket.socket()
     try:
         guard.bind(("127.0.0.1", guard_port(tv)))
@@ -997,6 +1034,12 @@ def viewer(tv):
                         break
                     A["last"] = time.time()
                     player.feed(d)
+                    with WEB["lock"]:
+                        for q in WEB["ouvintes"]:
+                            try:
+                                q.put_nowait(d)
+                            except queue.Full:
+                                pass
                     g = rec["g"]
                     if g is not None:
                         g.audio(d)
@@ -1207,6 +1250,19 @@ def viewer(tv):
             except Exception:
                 pass
 
+    def novo_ouvinte_audio():
+        q = queue.Queue(maxsize=50)
+        with WEB["lock"]:
+            WEB["ouvintes"].append(q)
+        return q
+
+    def fechar_ouvinte_audio(q):
+        with WEB["lock"]:
+            try:
+                WEB["ouvintes"].remove(q)
+            except ValueError:
+                pass
+
     def iniciar_servidor_movel():
         srv = servidor_movel.get("srv")
         if srv is not None:
@@ -1227,7 +1283,8 @@ def viewer(tv):
             "vol_up": lambda: step_volume(5), "vol_down": lambda: step_volume(-5),
             "entrada": abrir_entradas, "apagar": toggle_dark, "repouso": standby,
         }
-        Handler = criar_handler(cfgd["senha_movel"], lambda: WEB["jpeg"], acoes)
+        Handler = criar_handler(cfgd["senha_movel"], lambda: WEB["jpeg"], acoes, AUDIO_RATE,
+                                 novo_ouvinte_audio, fechar_ouvinte_audio)
         try:
             srv = ServidorMovel(("0.0.0.0", PORTA_MOVEL), Handler)
         except OSError:
