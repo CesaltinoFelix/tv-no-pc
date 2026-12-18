@@ -10,6 +10,14 @@
     <application
         android:label="Depuração automática"
         android:allowBackup="false">
+        <activity
+            android:name=".Abrir"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <receiver
             android:name=".Iniciar"
             android:exported="true"

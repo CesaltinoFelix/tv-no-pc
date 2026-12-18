@@ -65,4 +65,5 @@ if ($Instalar) {
     if ($Serial) { $alvo = @("-s", $Serial) }
     & $adb @alvo install -r $apk
     & $adb @alvo shell pm grant casa.depuracao android.permission.WRITE_SECURE_SETTINGS
+    & $adb @alvo shell am start -n casa.depuracao/.Abrir
 }
