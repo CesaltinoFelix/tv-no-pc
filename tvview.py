@@ -1,3 +1,4 @@
+import base64
 import collections
 import ctypes
 import hashlib
@@ -8,6 +9,7 @@ import queue
 import re
 import select
 import shutil
+import http.server
 import socket
 import struct
 import subprocess
@@ -17,6 +19,7 @@ import time
 import tkinter as tk
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qs, urlparse
 from ctypes import wintypes
 from tkinter import messagebox, simpledialog, ttk
 
@@ -55,6 +58,7 @@ REC_FPS = 10
 FILES = (("cap.jar", "/data/local/tmp/cap.jar"), ("libfast.so", "/data/local/tmp/libfast.so"),
          ("agenda.sh", "/data/local/tmp/agenda.sh"))
 W, H, Q, FPS = 1280, 720, 75, 15
+PORTA_MOVEL = 8787
 TV_W, TV_H = 1280, 720
 CAST_GAIN_DB = 18
 DECIM = 2
@@ -71,6 +75,127 @@ BTN_H = "#383d45"
 FG = "#e8eaed"
 DIM = "#9aa0a6"
 ACC = "#c4527a"
+
+PAGINA_MOVEL = """<!doctype html>
+<html><head><meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>TV</title>
+<style>
+body{background:#15171a;color:#e8eaed;font-family:Segoe UI,Arial,sans-serif;margin:0;padding:0}
+img{width:100%;display:block;background:#000}
+.barra{display:flex;flex-wrap:wrap;gap:8px;padding:10px}
+button{background:#2a2e34;color:#e8eaed;border:0;border-radius:6px;padding:14px 16px;font-size:16px;flex:0 0 auto}
+button:active{background:#383d45}
+</style></head>
+<body>
+<img src="/stream">
+<div class="barra">
+<button onclick="k('vol_down')">&minus;</button>
+<button onclick="k('vol_up')">+</button>
+<button onclick="k('mute')">Silenciar</button>
+<button onclick="k('home')">Início</button>
+<button onclick="k('back')">Voltar</button>
+<button onclick="k('menu')">Menu</button>
+<button onclick="k('left')">&#9664;</button>
+<button onclick="k('up')">&#9650;</button>
+<button onclick="k('down')">&#9660;</button>
+<button onclick="k('right')">&#9654;</button>
+<button onclick="k('ok')">OK</button>
+<button onclick="k('entrada')">Entrada</button>
+<button onclick="k('ch_down')">Canal &minus;</button>
+<button onclick="k('ch_up')">Canal +</button>
+<button onclick="k('apagar')">Apagar ecrã</button>
+<button onclick="k('repouso')">Repouso</button>
+</div>
+<script>
+function k(nome){ fetch('/k?nome=' + nome); }
+</script>
+</body></html>"""
+
+
+class ServidorMovel(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def criar_handler(senha, obter_jpeg, acoes):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def autenticado(self):
+            if not senha:
+                return False
+            esperado = "Basic " + base64.b64encode(f"tv:{senha}".encode()).decode()
+            return self.headers.get("Authorization") == esperado
+
+        def pedir_senha(self):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="TV"')
+            self.end_headers()
+
+        def do_GET(self):
+            if not self.autenticado():
+                self.pedir_senha()
+                return
+            caminho = urlparse(self.path).path
+            if caminho == "/":
+                corpo = PAGINA_MOVEL.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(corpo)))
+                self.end_headers()
+                self.wfile.write(corpo)
+            elif caminho == "/stream":
+                self.servir_stream()
+            elif caminho == "/k":
+                qs = parse_qs(urlparse(self.path).query)
+                nome = (qs.get("nome") or [""])[0]
+                fn = acoes.get(nome)
+                if fn:
+                    try:
+                        fn()
+                    except Exception:
+                        pass
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def servir_stream(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=quadro")
+            self.end_headers()
+            ultimo = None
+            try:
+                while True:
+                    data = obter_jpeg()
+                    if data is None or data is ultimo:
+                        time.sleep(0.05)
+                        continue
+                    ultimo = data
+                    self.wfile.write(b"--quadro\r\n")
+                    self.wfile.write(b"Content-Type: image/jpeg\r\n")
+                    self.wfile.write(f"Content-Length: {len(data)}\r\n\r\n".encode())
+                    self.wfile.write(data)
+                    self.wfile.write(b"\r\n")
+            except Exception:
+                return
+    return Handler
+
+
+def tailscale_ip():
+    for c in (r"C:\Program Files\Tailscale\tailscale.exe", shutil.which("tailscale")):
+        if c and os.path.exists(c):
+            try:
+                r = run([c, "ip", "-4"], timeout=5)
+                ip = r.stdout.decode("utf-8", "ignore").strip().splitlines()[0]
+                if ip:
+                    return ip
+            except Exception:
+                pass
+    return None
+
 
 KEY = {
     "up": 19, "down": 20, "left": 21, "right": 22, "ok": 23,
@@ -617,6 +742,7 @@ class Player:
 
 
 def viewer(tv):
+    WEB = {"jpeg": None}
     guard = socket.socket()
     try:
         guard.bind(("127.0.0.1", guard_port(tv)))
@@ -811,6 +937,7 @@ def viewer(tv):
                 epoch, ms, arr, data = raw.get(timeout=0.5)
             except queue.Empty:
                 continue
+            WEB["jpeg"] = data
             g = rec["g"]
             if g is not None and epoch == V["epoch"]:
                 g.quadro(data)
@@ -1028,6 +1155,8 @@ def viewer(tv):
                 S["vol"] = v
             S["dark"] = False
 
+    servidor_movel = {"srv": None}
+
     rec_btn = mkbtn(g_acc, "Gravar", lambda: toggle_rec())
     rec_btn.pack(side="left", padx=(0, 6))
     dark_btn = mkbtn(g_acc, "Apagar ecrã", toggle_dark)
@@ -1062,11 +1191,44 @@ def viewer(tv):
             pass
         S["pc_gain"] = cfgd["ganho_pc"] / 100.0
         pc_scale.set(cfgd["ganho_pc"])
+        iniciar_servidor_movel()
+        if cfgd.get("ver_telemovel") and servidor_movel.get("srv"):
+            ip = tailscale_ip()
+            endereco = f"{ip}:{PORTA_MOVEL}" if ip else f"<ip-da-rede>:{PORTA_MOVEL}"
+            messagebox.showinfo("Ver no telemóvel", f"No navegador do telemóvel, abre:\n\nhttp://{endereco}", parent=root)
         if mudou_img and V["proc"]:
             try:
                 V["proc"].kill()
             except Exception:
                 pass
+
+    def iniciar_servidor_movel():
+        srv = servidor_movel.get("srv")
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
+            servidor_movel["srv"] = None
+        if not cfgd.get("ver_telemovel") or not cfgd.get("senha_movel"):
+            return
+        acoes = {
+            "up": lambda: press("up"), "down": lambda: press("down"),
+            "left": lambda: press("left"), "right": lambda: press("right"),
+            "ok": lambda: press("ok"), "home": lambda: press("home"),
+            "back": lambda: press("back"), "menu": lambda: press("menu"),
+            "mute": lambda: press("mute"), "ch_up": lambda: press("ch_up"),
+            "ch_down": lambda: press("ch_down"), "play": lambda: press("play"),
+            "vol_up": lambda: step_volume(5), "vol_down": lambda: step_volume(-5),
+            "entrada": abrir_entradas, "apagar": toggle_dark, "repouso": standby,
+        }
+        Handler = criar_handler(cfgd["senha_movel"], lambda: WEB["jpeg"], acoes)
+        try:
+            srv = ServidorMovel(("0.0.0.0", PORTA_MOVEL), Handler)
+        except OSError:
+            return
+        servidor_movel["srv"] = srv
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     def abrir_def():
         ctx = {"tv": tv, "cores": (BG, PANEL, BTN, FG, DIM, ACC), "mkbtn": mkbtn, "mklabel": mklabel, "mkscale": mkscale,
@@ -1293,6 +1455,12 @@ def viewer(tv):
 
     def close(_e=None):
         V["stop"] = True
+        srv = servidor_movel.get("srv")
+        if srv is not None:
+            try:
+                srv.shutdown()
+            except Exception:
+                pass
         g = rec["g"]
         if g is not None:
             rec["g"] = None
@@ -1352,6 +1520,7 @@ def viewer(tv):
     root.protocol("WM_DELETE_WINDOW", close)
     root.focus_set()
     tick()
+    iniciar_servidor_movel()
     if cfgd["inteiro"]:
         root.after(700, toggle_full)
     root.mainloop()

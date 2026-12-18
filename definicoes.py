@@ -4,7 +4,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-PADRAO = {"res": 1280, "jpeg": 75, "fps": 15, "ganho_pc": 300, "rec_min": 0, "rec_pasta": "", "inteiro": False}
+PADRAO = {"res": 1280, "jpeg": 75, "fps": 15, "ganho_pc": 300, "rec_min": 0, "rec_pasta": "", "inteiro": False,
+          "ver_telemovel": False, "senha_movel": ""}
 DIAS = ("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
 ACOES = (("apagar", "Apagar o ecrã"), ("acender", "Acender o ecrã"), ("repouso", "Repouso (desliga o Wi-Fi)"))
 NOME_ACAO = dict(ACOES)
@@ -169,6 +170,21 @@ def definicoes(root, ctx):
                    highlightthickness=0).pack(anchor="w", pady=7)
     inserir(ge)
 
+    tk.Frame(ge, bg=PANEL, height=18).pack()
+    v_ver = tk.BooleanVar(value=bool(cfg["ver_telemovel"]))
+    tk.Checkbutton(ge, text="Ver e mexer na TV a partir do telemóvel (pelo Tailscale)", variable=v_ver, bg=PANEL,
+                   fg=FG, selectcolor=BTN, activebackground=PANEL, activeforeground=FG, font=("Segoe UI", 10), bd=0,
+                   highlightthickness=0).pack(anchor="w", pady=7)
+    d2 = mklabel(ge, "Precisa de uma senha, para quem mais estiver na mesma rede não conseguir abrir.", dim=True)
+    d2.configure(wraplength=590, justify="left")
+    d2.pack(anchor="w")
+    f_senha = tk.Frame(ge, bg=PANEL)
+    f_senha.pack(fill="x", pady=(8, 0))
+    mklabel(f_senha, "Senha").pack(side="left")
+    v_senha = tk.Entry(f_senha, bg=BTN, fg=FG, insertbackground=FG, relief="flat", show="•", width=20)
+    v_senha.insert(0, cfg["senha_movel"])
+    v_senha.pack(side="left", padx=(10, 0))
+
     ag = aba("Agenda da TV")
     d = mklabel(ag, "Acções a horas certas. Correm na própria TV, mesmo com esta janela fechada. "
                     "Durante o repouso a TV não corre nada, por isso \"Acender\" só funciona se o ecrã estiver apenas apagado.",
@@ -288,7 +304,8 @@ def definicoes(root, ctx):
             minutos = 0
         novo_cfg = {"res": RESOLUCOES.get(v_res.get(), (1280, 720))[0], "jpeg": int(v_jpeg.get()), "fps": int(v_fps.get()),
                     "ganho_pc": int(v_ganho.get()), "rec_min": minutos, "rec_pasta": v_pasta.get().strip(),
-                    "inteiro": bool(v_inteiro.get())}
+                    "inteiro": bool(v_inteiro.get()), "ver_telemovel": bool(v_ver.get()),
+                    "senha_movel": v_senha.get().strip()}
         ctx["guardar"](novo_cfg)
         win.destroy()
 
