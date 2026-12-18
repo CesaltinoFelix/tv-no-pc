@@ -85,12 +85,17 @@ img{width:100%;display:block;background:#000}
 .barra{display:flex;flex-wrap:wrap;gap:8px;padding:10px}
 button{background:#2a2e34;color:#e8eaed;border:0;border-radius:6px;padding:14px 16px;font-size:16px;flex:0 0 auto}
 button:active{background:#383d45}
+#tela.cheio{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
+#tela.cheio img{flex:1;min-height:0;width:100%;height:auto;object-fit:contain}
+#tela.cheio .barra{background:rgba(21,23,26,.9)}
 </style></head>
 <body>
+<div id="tela">
 <img src="/stream">
 <audio id="som" preload="none"></audio>
 <div class="barra">
 <button id="btsom" onclick="ligarSom()">&#128266; Som</button>
+<button onclick="cheio()">&#9974; Ecrã inteiro</button>
 <button onclick="k('vol_down')">&minus;</button>
 <button onclick="k('vol_up')">+</button>
 <button onclick="k('mute')">Silenciar</button>
@@ -108,6 +113,7 @@ button:active{background:#383d45}
 <button onclick="k('apagar')">Apagar ecrã</button>
 <button onclick="k('repouso')">Repouso</button>
 </div>
+</div>
 <script>
 function k(nome){ fetch('/k?nome=' + nome); }
 function ligarSom(){
@@ -117,6 +123,25 @@ function ligarSom(){
     document.getElementById('btsom').textContent = 'Som (ligado)';
   }).catch(function(){});
 }
+function cheio(){
+  var t = document.getElementById('tela');
+  if (t.classList.contains('cheio')){ sairCheio(); return; }
+  t.classList.add('cheio');
+  if (document.documentElement.requestFullscreen){
+    document.documentElement.requestFullscreen().catch(function(){});
+  }
+  if (screen.orientation && screen.orientation.lock){
+    screen.orientation.lock('landscape').catch(function(){});
+  }
+}
+function sairCheio(){
+  document.getElementById('tela').classList.remove('cheio');
+  if (document.fullscreenElement && document.exitFullscreen){ document.exitFullscreen().catch(function(){}); }
+  if (screen.orientation && screen.orientation.unlock){ try{ screen.orientation.unlock(); }catch(e){} }
+}
+document.addEventListener('fullscreenchange', function(){
+  if (!document.fullscreenElement){ document.getElementById('tela').classList.remove('cheio'); }
+});
 </script>
 </body></html>"""
 
