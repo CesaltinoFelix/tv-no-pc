@@ -20,15 +20,26 @@ from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 from tkinter import messagebox, simpledialog, ttk
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+if not getattr(sys, "frozen", False):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from PIL import Image, ImageTk
 
 from gravar import Gravador
 import definicoes as dfn
 
+if getattr(sys, "frozen", False):
+    RECURSOS = sys._MEIPASS
+    DADOS = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "TV no PC")
+else:
+    RECURSOS = os.path.dirname(os.path.abspath(__file__))
+    DADOS = RECURSOS
+os.makedirs(DADOS, exist_ok=True)
+
+
 def find_adb():
-    for c in (os.environ.get("ADB"), shutil.which("adb"), r"C:\scrcpy\adb.exe",
+    for c in (os.environ.get("ADB"), os.path.join(RECURSOS, "ferramentas", "adb.exe"),
+              shutil.which("adb"), r"C:\scrcpy\adb.exe",
               os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Android\Sdk\platform-tools\adb.exe")):
         if c and os.path.exists(c):
             return c
@@ -36,10 +47,10 @@ def find_adb():
 
 
 ADB = find_adb()
-BASE = os.path.dirname(os.path.abspath(__file__))
-CONF = os.path.join(BASE, "tvs.json")
-PRINTS = os.path.join(BASE, "prints")
-GRAVACOES = os.path.join(BASE, "gravacoes")
+BASE = RECURSOS
+CONF = os.path.join(DADOS, "tvs.json")
+PRINTS = os.path.join(DADOS, "prints")
+GRAVACOES = os.path.join(DADOS, "gravacoes")
 REC_FPS = 10
 FILES = (("cap.jar", "/data/local/tmp/cap.jar"), ("libfast.so", "/data/local/tmp/libfast.so"),
          ("agenda.sh", "/data/local/tmp/agenda.sh"))
@@ -260,7 +271,8 @@ def mdns_services():
 
 
 def find_scrcpy():
-    for c in (os.environ.get("SCRCPY"), shutil.which("scrcpy"), r"C:\scrcpy\scrcpy.exe"):
+    for c in (os.environ.get("SCRCPY"), os.path.join(RECURSOS, "ferramentas", "scrcpy.exe"),
+              shutil.which("scrcpy"), r"C:\scrcpy\scrcpy.exe"):
         if c and os.path.exists(c):
             return c
     return None
